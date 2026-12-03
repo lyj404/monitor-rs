@@ -27,6 +27,7 @@ try {
     $stage = New-Item -ItemType Directory -Path (Join-Path $temp 'monitor-rs') -Force
     Copy-Item -LiteralPath $executable -Destination (Join-Path $stage.FullName 'monitor-rs.exe')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE'),(Join-Path $root 'README.md') -Destination $stage.FullName
+    Copy-Item -LiteralPath (Join-Path $root 'crates/monitor-ui/assets/monitor-rs.ico') -Destination $stage.FullName
     Copy-Item -LiteralPath (Join-Path $root 'crates/monitor-collect/assets/pawnio/COPYING') -Destination (Join-Path $stage.FullName 'PawnIO-LICENSE.txt')
 
     Compress-Archive -LiteralPath $stage.FullName -DestinationPath (Join-Path $dist.FullName "$name.zip") -Force

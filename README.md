@@ -19,6 +19,8 @@ cargo run --release --bin monitor-rs
 
 在 GitHub Actions 中手动运行 **Package and Release**，可从该次运行下载 Windows x64 的 ZIP 和安装程序，以及 Linux x64 的 tar.gz 和 DEB。Linux 构建以 Ubuntu 22.04 为基础，DEB 会安装应用菜单入口和图标。
 
+Windows 安装程序根据 Windows 显示语言自动选择简体中文或繁体中文，未匹配的语言使用英语。
+
 推送 `v0.1.0` 这类版本标签会将四个安装包和 `SHA256SUMS` 发布到 GitHub Releases。`v0.1.0-rc.1` 这类标签标记为预发布。普通分支推送不会触发打包工作流。
 
 ## 验收
