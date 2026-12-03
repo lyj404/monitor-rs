@@ -1,0 +1,130 @@
+name: Package and Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Determine package version
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            version=${RELEASE_TAG#v}
+          else
+            version=$(cargo +stable metadata --locked --offline --no-deps --format-version 1 \
+              | jq -er '.packages[] | select(.name == "monitor-ui") | .version')
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo '::error::Use a version such as v0.1.0 or v0.1.0-rc.1.'
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    env:
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+      RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build Windows x64
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable build --locked --release -p monitor-ui --bin monitor-rs --target x86_64-pc-windows-msvc
+      - name: Package Windows ZIP and installer
+        shell: pwsh
+        run: ./packaging/windows/package.ps1 -Version $env:PACKAGE_VERSION -Binary target/x86_64-pc-windows-msvc/release/monitor-rs.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            target/dist/*_windows_x64.zip
+            target/dist/*_windows_x64_setup.exe
+
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    env:
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libwayland-dev libx11-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev desktop-file-utils dpkg-dev
+      - name: Build Linux x64
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-gnu
+          cargo +stable build --locked --release -p monitor-ui --bin monitor-rs --target x86_64-unknown-linux-gnu
+      - name: Package Linux tarball and DEB
+        run: sh packaging/linux/package.sh target/x86_64-unknown-linux-gnu/release/monitor-rs "$PACKAGE_VERSION" target/dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-x64
+          if-no-files-found: error
+          path: |
+            target/dist/*_linux_x64.tar.gz
+            target/dist/*_amd64.deb
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*-x64'
+          path: dist
+          merge-multiple: true
+      - name: Publish release and checksums
+        shell: bash
+        working-directory: dist
+        run: |
+          assets=(
+            "monitor-rs_${PACKAGE_VERSION}_windows_x64.zip"
+            "monitor-rs_${PACKAGE_VERSION}_windows_x64_setup.exe"
+            "monitor-rs_${PACKAGE_VERSION}_linux_x64.tar.gz"
+            "monitor-rs_${PACKAGE_VERSION}_amd64.deb"
+          )
+          sha256sum "${assets[@]}" > SHA256SUMS
+          flags=()
+          if [[ "$PACKAGE_VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "monitor-rs $PACKAGE_VERSION" \
+            --generate-notes "${flags[@]}" "${assets[@]}" SHA256SUMS

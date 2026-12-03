@@ -15,6 +15,12 @@ cargo run --release --bin monitor-rs
 - KDE Plasma X11 需要启用桌面合成以显示背景透明效果。KDE Plasma Wayland 使用 KWin 提供的 `zwlr_layer_shell_v1` 协议。两个会话均使用 KDE 的 StatusNotifierItem 托盘。原生 Wayland 悬浮窗使用首个枚举到的输出。
 - Linux 使用内核提供的 GPU 忙碌率。Intel i915 优先读取受系统 perf 权限控制的设备级引擎计数器。设备级计数器不可用时，尝试根据当前用户可读取的 DRM 客户端估算最忙引擎类别的使用率，界面标为「估算」。NVIDIA 通过 `nvidia-smi` 读取。采集失败时悬浮窗显示原因。
 
+## 发布打包
+
+在 GitHub Actions 中手动运行 **Package and Release**，可从该次运行下载 Windows x64 的 ZIP 和安装程序，以及 Linux x64 的 tar.gz 和 DEB。Linux 构建以 Ubuntu 22.04 为基础，DEB 会安装应用菜单入口和图标。
+
+推送 `v0.1.0` 这类版本标签会将四个安装包和 `SHA256SUMS` 发布到 GitHub Releases。`v0.1.0-rc.1` 这类标签标记为预发布。普通分支推送不会触发打包工作流。
+
 ## 验收
 
 ```sh

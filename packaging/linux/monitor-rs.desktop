@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Monitor RS
+Name[zh_CN]=桌面资源监控
+Comment=Monitor desktop resource usage
+Comment[zh_CN]=查看桌面资源使用情况
+Exec=monitor-rs
+Icon=monitor-rs
+Terminal=false
+Categories=System;Monitor;
