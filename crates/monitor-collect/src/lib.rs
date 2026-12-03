@@ -8,7 +8,7 @@ mod windows;
 pub use linux::Collector;
 
 #[cfg(target_os = "windows")]
-pub use windows::Collector;
+pub use windows::{Collector, PawnIoStatus, pawnio_status, system_powershell};
 
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -60,6 +60,7 @@ pub struct Gpu {
     pub estimated: bool,
 }
 
+#[cfg(target_os = "linux")]
 fn percent(part: f64, whole: f64) -> Option<f64> {
     (whole > 0.0).then(|| (part / whole * 100.0).clamp(0.0, 100.0))
 }

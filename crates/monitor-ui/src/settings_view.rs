@@ -70,6 +70,7 @@ pub fn show(
     settings: &mut Settings,
     snapshot: &Snapshot,
     error: Option<&str>,
+    #[cfg(target_os = "windows")] pawnio_setup: &mut crate::pawnio_setup::Setup,
 ) {
     let theme = ui.theme();
     ui.row().fill().bg(theme.background).children(|ui| {
@@ -99,7 +100,14 @@ pub fn show(
             ui.key(*page, |ui| {
                 ui.scroll().fill().children(|ui| {
                     ui.column().w_fill().px(20).pb(16).gap(12).children(|ui| {
-                        page_controls(ui, *page, settings, snapshot);
+                        page_controls(
+                            ui,
+                            *page,
+                            settings,
+                            snapshot,
+                            #[cfg(target_os = "windows")]
+                            pawnio_setup,
+                        );
                     });
                 });
             });
@@ -125,7 +133,13 @@ pub fn show(
     });
 }
 
-fn page_controls(ui: &mut Ui<'_>, page: Page, settings: &mut Settings, snapshot: &Snapshot) {
+fn page_controls(
+    ui: &mut Ui<'_>,
+    page: Page,
+    settings: &mut Settings,
+    snapshot: &Snapshot,
+    #[cfg(target_os = "windows")] pawnio_setup: &mut crate::pawnio_setup::Setup,
+) {
     match page {
         Page::Cpu => {
             category(
@@ -139,6 +153,10 @@ fn page_controls(ui: &mut Ui<'_>, page: Page, settings: &mut Settings, snapshot:
                     ui.checkbox(&mut settings.per_core, "按逻辑处理器显示");
                     ui.checkbox(&mut settings.cpu_frequency, "CPU 频率");
                     ui.checkbox(&mut settings.cpu_temperature, "CPU 温度");
+                    #[cfg(target_os = "windows")]
+                    if settings.cpu_temperature {
+                        pawnio_setup.show(ui);
+                    }
                 });
             }
         }
@@ -302,10 +320,20 @@ mod tests {
             page: Page,
             settings: Settings,
             snapshot: Snapshot,
+            #[cfg(target_os = "windows")]
+            pawnio_setup: crate::pawnio_setup::Setup,
         }
         impl App for View {
             fn ui(&mut self, ui: &mut Ui<'_>) {
-                show(ui, &mut self.page, &mut self.settings, &self.snapshot, None);
+                show(
+                    ui,
+                    &mut self.page,
+                    &mut self.settings,
+                    &self.snapshot,
+                    None,
+                    #[cfg(target_os = "windows")]
+                    &mut self.pawnio_setup,
+                );
             }
         }
 
@@ -314,6 +342,7 @@ mod tests {
             settings: Settings {
                 volume_usage: true,
                 gpu: true,
+                cpu_temperature: true,
                 ..Settings::default()
             },
             snapshot: Snapshot {
@@ -329,6 +358,8 @@ mod tests {
                 }],
                 ..Snapshot::default()
             },
+            #[cfg(target_os = "windows")]
+            pawnio_setup: crate::pawnio_setup::Setup::default(),
         };
         let mut context = Context::new(theme());
         let mut target = Offscreen::new(580.0, 420.0, 1.0).unwrap();

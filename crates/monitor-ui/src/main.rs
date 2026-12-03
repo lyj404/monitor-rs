@@ -13,12 +13,27 @@ use monitor_ui::{
     settings::Settings,
 };
 
+#[cfg(target_os = "windows")]
+mod elevation;
+#[cfg(target_os = "windows")]
+mod pawnio_setup;
 mod settings_view;
 
 fn main() -> Result<(), NativeError> {
+    let settings_only =
+        std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--settings"));
+    #[cfg(target_os = "windows")]
+    match elevation::continue_running(settings_only) {
+        Ok(true) => {}
+        Ok(false) => return Ok(()),
+        Err(error) => {
+            elevation::show_error(&error);
+            return Err(error.into());
+        }
+    }
     let path = Settings::path()?;
     let settings = Settings::load(&path)?;
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--settings")) {
+    if settings_only {
         cpui::run(
             Options::new("资源监控设置")
                 .size(760, 600)
@@ -32,6 +47,8 @@ fn main() -> Result<(), NativeError> {
                 sampler: None,
                 settings_error: None,
                 page: settings_view::Page::default(),
+                #[cfg(target_os = "windows")]
+                pawnio_setup: pawnio_setup::Setup::default(),
             },
         )
         .map_err(|error| std::io::Error::other(error.to_string()))?;
@@ -283,6 +300,8 @@ struct Monitor {
     sampler: Option<Sampler>,
     settings_error: Option<String>,
     page: settings_view::Page,
+    #[cfg(target_os = "windows")]
+    pawnio_setup: pawnio_setup::Setup,
 }
 
 impl App for Monitor {
@@ -309,6 +328,8 @@ impl Monitor {
             &mut draft,
             &self.snapshot,
             self.settings_error.as_deref(),
+            #[cfg(target_os = "windows")]
+            &mut self.pawnio_setup,
         );
         if draft != self.settings {
             match draft.save(&self.path) {

@@ -100,7 +100,10 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
 fn cpu(label: &str, cpu: &Cpu, settings: &Settings) -> Group {
     let mut rows = vec![("使用率", percent(cpu.usage_percent))];
     if settings.cpu_frequency {
-        rows.push(("频率", with_unit(cpu.frequency_mhz, "MHz")));
+        let speed = cpu
+            .frequency_mhz
+            .map_or_else(|| "不可用".into(), |mhz| format!("{:.2} GHz", mhz / 1000.0));
+        rows.push(("频率", speed));
     }
     if settings.cpu_temperature {
         rows.push(("温度", with_unit(cpu.temperature_celsius, "°C")));

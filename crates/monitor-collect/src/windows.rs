@@ -1,25 +1,56 @@
+use std::ffi::OsString;
+use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
 
 use crate::{Cpu, Device, Disk, Gpu, Network, Snapshot, Volume};
 
+mod temperature;
+pub use temperature::{PawnIoStatus, pawnio_status};
+
 #[derive(Default)]
-pub struct Collector;
+pub struct Collector {
+    temperature: temperature::CpuTemperature,
+}
 
 impl Collector {
     pub fn sample(&mut self) -> Snapshot {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        match output {
+        let output = system_powershell().and_then(|path| {
+            Command::new(path)
+                .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+        });
+        let mut snapshot = match output {
             Ok(output) if output.status.success() => {
                 parse(&String::from_utf8_lossy(&output.stdout))
             }
             _ => Snapshot::default(),
-        }
+        };
+        snapshot.cpu.temperature_celsius = self.temperature.sample();
+        snapshot
     }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetSystemDirectoryW(buffer: *mut u16, capacity: u32) -> u32;
+}
+
+pub fn system_powershell() -> io::Result<PathBuf> {
+    let mut buffer = [0u16; 260];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if length >= buffer.len() {
+        return Err(io::Error::other("Windows 系统目录路径过长"));
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buffer[..length]))
+        .join(r"WindowsPowerShell\v1.0\powershell.exe"))
 }
 
 fn parse(text: &str) -> Snapshot {
@@ -39,7 +70,7 @@ fn parse(text: &str) -> Snapshot {
                 let metrics = Cpu {
                     usage_percent: usage(values.next().flatten()),
                     frequency_mhz: values.next().flatten().filter(|value| *value > 0.0),
-                    temperature_celsius: values.next().flatten(),
+                    temperature_celsius: None,
                 };
                 if id == "_Total" {
                     sample.cpu = metrics;
@@ -96,18 +127,15 @@ $ErrorActionPreference = 'SilentlyContinue'
 function Emit($kind, $id, $a, $b, $c) {
     [Console]::WriteLine([string]::Join("`t", @($kind, $id, $a, $b, $c)))
 }
-$temperatures = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor |
-    Where-Object { $_.SensorType -eq 'Temperature' -and $_.Identifier -match '^/(intelcpu|amdcpu)/' }
-$cpuTemperature = $temperatures |
-    Where-Object { $_.Name -match 'Package|Core \(Tdie\)' } |
-    Measure-Object -Property Value -Maximum
-$package = if ($cpuTemperature.Count -gt 0) {
-    $cpuTemperature.Maximum.ToString([Globalization.CultureInfo]::InvariantCulture)
-}
+$processor = Get-ItemProperty -LiteralPath 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name '~MHz'
+$baseFrequencyMhz = $processor.'~MHz'
 Get-CimInstance Win32_PerfFormattedData_Counters_ProcessorInformation | ForEach-Object {
     if ($_.Name -eq '_Total' -or $_.Name -notlike '*_Total') {
-        $temperature = if ($_.Name -eq '_Total') { $package }
-        Emit 'cpu' $_.Name $_.PercentProcessorTime $_.ProcessorFrequency $temperature
+        $frequency = if ($baseFrequencyMhz -gt 0 -and $_.PercentProcessorPerformance -gt 0) {
+            ($baseFrequencyMhz * ($_.PercentProcessorPerformance / 100.0)).ToString(
+                [Globalization.CultureInfo]::InvariantCulture)
+        }
+        Emit 'cpu' $_.Name $_.PercentProcessorTime $frequency
     }
 }
 $memory = Get-CimInstance Win32_OperatingSystem
