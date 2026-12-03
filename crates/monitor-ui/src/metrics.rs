@@ -4,9 +4,44 @@ use monitor_collect::{Cpu, Device, Snapshot};
 
 use crate::settings::Settings;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Cpu,
+    Memory,
+    Disk,
+    Network,
+    Gpu,
+}
+
 pub struct Group {
+    pub kind: Kind,
     pub label: String,
-    pub rows: Vec<(&'static str, String)>,
+    pub rows: Vec<Metric>,
+}
+
+pub struct Metric {
+    pub label: &'static str,
+    pub value: String,
+    pub fraction: Option<f32>,
+}
+
+impl Metric {
+    fn text(label: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            label,
+            value: value.into(),
+            fraction: None,
+        }
+    }
+
+    fn percent(label: &'static str, value: Option<f64>) -> Self {
+        let value = value.filter(|value| value.is_finite());
+        Self {
+            label,
+            value: with_unit(value, "%"),
+            fraction: value.map(|value| (value / 100.0).clamp(0.0, 1.0) as f32),
+        }
+    }
 }
 
 pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
@@ -22,26 +57,28 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
     }
     if settings.memory {
         groups.push(Group {
+            kind: Kind::Memory,
             label: "内存".into(),
-            rows: vec![("使用率", percent(snapshot.memory_percent))],
+            rows: vec![Metric::percent("使用率", snapshot.memory_percent)],
         });
     }
     if settings.disk {
         let rows = |disk: &monitor_collect::Disk| {
             let mut rows = Vec::new();
             if settings.disk_busy {
-                rows.push(("I/O 忙碌率", percent(disk.busy_percent)));
+                rows.push(Metric::percent("I/O 忙碌率", disk.busy_percent));
             }
             if settings.disk_read {
-                rows.push(("读取", speed(disk.read_bytes_per_second)));
+                rows.push(Metric::text("读取", speed(disk.read_bytes_per_second)));
             }
             if settings.disk_write {
-                rows.push(("写入", speed(disk.write_bytes_per_second)));
+                rows.push(Metric::text("写入", speed(disk.write_bytes_per_second)));
             }
             rows
         };
         add_devices(
             &mut groups,
+            Kind::Disk,
             "磁盘",
             &snapshot.disks,
             &settings.hidden_disks,
@@ -50,23 +87,25 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
         if settings.volume_usage {
             add_devices(
                 &mut groups,
+                Kind::Disk,
                 "存储空间",
                 &snapshot.volumes,
                 &settings.hidden_volumes,
-                |volume| vec![("空间占用率", percent(volume.used_percent))],
+                |volume| vec![Metric::percent("空间占用率", volume.used_percent)],
             );
         }
     }
     if settings.network {
         add_devices(
             &mut groups,
+            Kind::Network,
             "网卡",
             &snapshot.networks,
             &settings.hidden_networks,
             |network| {
                 vec![
-                    ("上传", speed(network.upload_bytes_per_second)),
-                    ("下载", speed(network.download_bytes_per_second)),
+                    Metric::text("↓ 下载", speed(network.download_bytes_per_second)),
+                    Metric::text("↑ 上传", speed(network.upload_bytes_per_second)),
                 ]
             },
         );
@@ -74,21 +113,21 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
     if settings.gpu {
         add_devices(
             &mut groups,
+            Kind::Gpu,
             "GPU",
             &snapshot.gpus,
             &settings.hidden_gpus,
             |gpu| {
-                let value = if gpu.estimated {
-                    format!("≈ {}", percent(gpu.usage_percent))
-                } else {
-                    percent(gpu.usage_percent)
-                };
-                let mut rows = vec![("使用率", value)];
+                let mut usage = Metric::percent("使用率", gpu.usage_percent);
+                if gpu.estimated && usage.fraction.is_some() {
+                    usage.value.insert_str(0, "≈ ");
+                }
+                let mut rows = vec![usage];
                 if gpu.estimated {
-                    rows.push(("来源", "可读取进程 · 估算".into()));
+                    rows.push(Metric::text("来源", "可读取进程 · 估算"));
                 }
                 if let Some(reason) = gpu.unavailable_reason {
-                    rows.push(("状态", reason.into()));
+                    rows.push(Metric::text("状态", reason));
                 }
                 rows
             },
@@ -98,17 +137,21 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
 }
 
 fn cpu(label: &str, cpu: &Cpu, settings: &Settings) -> Group {
-    let mut rows = vec![("使用率", percent(cpu.usage_percent))];
+    let mut rows = vec![Metric::percent("使用率", cpu.usage_percent)];
     if settings.cpu_frequency {
         let speed = cpu
             .frequency_mhz
             .map_or_else(|| "不可用".into(), |mhz| format!("{:.2} GHz", mhz / 1000.0));
-        rows.push(("频率", speed));
+        rows.push(Metric::text("频率", speed));
     }
     if settings.cpu_temperature {
-        rows.push(("温度", with_unit(cpu.temperature_celsius, "°C")));
+        rows.push(Metric::text(
+            "温度",
+            with_unit(cpu.temperature_celsius, "°C"),
+        ));
     }
     Group {
+        kind: Kind::Cpu,
         label: label.into(),
         rows,
     }
@@ -116,15 +159,17 @@ fn cpu(label: &str, cpu: &Cpu, settings: &Settings) -> Group {
 
 fn add_devices<T: Default>(
     groups: &mut Vec<Group>,
+    kind: Kind,
     category: &str,
     devices: &[Device<T>],
     hidden: &BTreeSet<String>,
-    rows: impl Fn(&T) -> Vec<(&'static str, String)>,
+    rows: impl Fn(&T) -> Vec<Metric>,
 ) {
     if devices.is_empty() {
         let rows = rows(&T::default());
         if !rows.is_empty() {
             groups.push(Group {
+                kind,
                 label: category.into(),
                 rows,
             });
@@ -135,15 +180,12 @@ fn add_devices<T: Default>(
         let rows = rows(&device.metrics);
         if !rows.is_empty() {
             groups.push(Group {
+                kind,
                 label: format!("{category} {}", device.label),
                 rows,
             });
         }
     }
-}
-
-fn percent(value: Option<f64>) -> String {
-    with_unit(value, "%")
 }
 
 fn speed(value: Option<f64>) -> String {
@@ -192,10 +234,19 @@ mod tests {
         let mut settings = Settings::default();
         let initial = groups(&snapshot, &settings);
         assert_eq!(initial.len(), 4);
-        assert_eq!(initial[2].rows, [("I/O 忙碌率", "0.0 %".into())]);
+        let disk = &initial[2].rows[0];
         assert_eq!(
-            initial[3].rows,
-            [("上传", "不可用".into()), ("下载", "1.0 KiB/s".into())]
+            (disk.label, disk.value.as_str(), disk.fraction),
+            ("I/O 忙碌率", "0.0 %", Some(0.0))
+        );
+        let network = &initial[3].rows;
+        assert_eq!(
+            (network[0].label, network[0].value.as_str()),
+            ("↓ 下载", "1.0 KiB/s")
+        );
+        assert_eq!(
+            (network[1].label, network[1].value.as_str()),
+            ("↑ 上传", "不可用")
         );
         settings.hidden_networks.insert("net".into());
         assert_eq!(groups(&snapshot, &settings).len(), 3);
