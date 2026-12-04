@@ -1,6 +1,3 @@
-use std::ffi::c_void;
-use std::mem::{MaybeUninit, size_of};
-use std::ptr::{null, null_mut};
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 use std::time::{Duration, Instant};
 
@@ -36,7 +33,7 @@ pub(super) struct CpuTemperature {
 }
 
 impl CpuTemperature {
-    pub(super) fn sample(&mut self) -> Option<f64> {
+    pub(super) fn sample(&mut self, acpi: impl FnOnce() -> Option<f64>) -> Option<f64> {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if self.intel_package.is_none()
             && self
@@ -54,112 +51,11 @@ impl CpuTemperature {
         {
             return Some(value);
         }
-        read_cpu_zone()
+        acpi()
     }
 }
 
-type Handle = *mut c_void;
-
-const PDH_MORE_DATA: u32 = 0x8000_07d2;
-const PDH_FMT_DOUBLE: u32 = 0x200;
-const PDH_FMT_NOSCALE: u32 = 0x1000;
-
-#[repr(C)]
-struct CounterItem {
-    name: *const u16,
-    reading: CounterValue,
-}
-
-#[repr(C)]
-struct CounterValue {
-    status: u32,
-    value: f64,
-}
-
-#[link(name = "pdh")]
-unsafe extern "system" {
-    fn PdhOpenQueryW(source: *const u16, user_data: usize, query: *mut Handle) -> u32;
-    fn PdhCloseQuery(query: Handle) -> u32;
-    fn PdhAddEnglishCounterW(
-        query: Handle,
-        path: *const u16,
-        user_data: usize,
-        counter: *mut Handle,
-    ) -> u32;
-    fn PdhCollectQueryData(query: Handle) -> u32;
-    fn PdhGetFormattedCounterArrayW(
-        counter: Handle,
-        format: u32,
-        bytes: *mut u32,
-        count: *mut u32,
-        items: *mut CounterItem,
-    ) -> u32;
-}
-
-struct Query(Handle);
-
-impl Drop for Query {
-    fn drop(&mut self) {
-        // The query owns its counters as well.
-        unsafe { PdhCloseQuery(self.0) };
-    }
-}
-
-fn read_cpu_zone() -> Option<f64> {
-    let mut query = null_mut();
-    // A null data source selects the local machine's real-time counters.
-    if unsafe { PdhOpenQueryW(null(), 0, &mut query) } != 0 {
-        return None;
-    }
-    let query = Query(query);
-    let path: Vec<u16> = r"\Thermal Zone Information(*)\High Precision Temperature"
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    let mut counter = null_mut();
-    // The English counter path works independently of Windows' display language.
-    if unsafe { PdhAddEnglishCounterW(query.0, path.as_ptr(), 0, &mut counter) } != 0
-        || unsafe { PdhCollectQueryData(query.0) } != 0
-    {
-        return None;
-    }
-
-    let format = PDH_FMT_DOUBLE | PDH_FMT_NOSCALE;
-    let mut bytes = 0;
-    let mut count = 0;
-    // PDH first reports the space required for both the items and their instance names.
-    if unsafe { PdhGetFormattedCounterArrayW(counter, format, &mut bytes, &mut count, null_mut()) }
-        != PDH_MORE_DATA
-    {
-        return None;
-    }
-    let mut buffer = Vec::<MaybeUninit<CounterItem>>::with_capacity(
-        (bytes as usize).div_ceil(size_of::<CounterItem>()),
-    );
-    let items = buffer.as_mut_ptr().cast::<CounterItem>();
-    if unsafe { PdhGetFormattedCounterArrayW(counter, format, &mut bytes, &mut count, items) } != 0
-        || count as usize > buffer.capacity()
-    {
-        return None;
-    }
-    // On success PDH initialized the items and their NUL-terminated names in the buffer.
-    let items = unsafe { std::slice::from_raw_parts(items, count as usize) };
-    items
-        .iter()
-        .filter(|item| item.reading.status <= 1 && !item.name.is_null())
-        .filter_map(|item| {
-            let mut length = 0;
-            while unsafe { *item.name.add(length) } != 0 {
-                length += 1;
-            }
-            let name =
-                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(item.name, length) });
-            cpu_zone_celsius(&name, item.reading.value)
-        })
-        .reduce(f64::max)
-}
-
-fn cpu_zone_celsius(name: &str, tenths_kelvin: f64) -> Option<f64> {
+pub(super) fn cpu_zone_celsius(name: &str, tenths_kelvin: f64) -> Option<f64> {
     // Match the zone itself, even when the ACPI path includes a CPU device as a parent.
     let zone = name.rsplit(['.', '\\']).next()?.to_ascii_uppercase();
     let suffix = zone.trim_end_matches('_').strip_prefix("CPU")?;

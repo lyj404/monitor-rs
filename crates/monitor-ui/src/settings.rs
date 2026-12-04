@@ -86,6 +86,17 @@ impl Settings {
     pub fn save(&self, path: &Path) -> io::Result<()> {
         save_json(path, self)
     }
+
+    #[cfg(target_os = "windows")]
+    pub fn resolved_hidden_networks(
+        &self,
+        snapshot: &monitor_collect::Snapshot,
+    ) -> BTreeSet<String> {
+        self.hidden_networks
+            .iter()
+            .map(|id| snapshot.legacy_network_ids.get(id).unwrap_or(id).clone())
+            .collect()
+    }
 }
 
 pub fn load_position(path: &Path) -> io::Result<Option<(i32, i32)>> {
@@ -116,6 +127,33 @@ fn save_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resolves_legacy_network_ids_and_preserves_unmatched_settings() {
+        let settings = Settings {
+            hidden_networks: [
+                "Adapter#1".into(),
+                "Unplugged".into(),
+                "windows-if:abc".into(),
+            ]
+            .into(),
+            ..Settings::default()
+        };
+        let snapshot = monitor_collect::Snapshot {
+            legacy_network_ids: [("Adapter#1".into(), "windows-if:def".into())].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            settings.resolved_hidden_networks(&snapshot),
+            [
+                "windows-if:def".into(),
+                "Unplugged".into(),
+                "windows-if:abc".into()
+            ]
+            .into(),
+        );
+    }
 
     #[test]
     fn persists_window_and_device_settings_over_existing_file() {

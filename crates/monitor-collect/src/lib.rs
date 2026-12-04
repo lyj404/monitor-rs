@@ -8,7 +8,7 @@ mod windows;
 pub use linux::Collector;
 
 #[cfg(target_os = "windows")]
-pub use windows::{Collector, PawnIoStatus, pawnio_status, system_powershell};
+pub use windows::{Collector, PawnIoStatus, pawnio_status};
 
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -18,6 +18,8 @@ pub struct Snapshot {
     pub disks: Vec<Device<Disk>>,
     pub volumes: Vec<Device<Volume>>,
     pub networks: Vec<Device<Network>>,
+    #[cfg(target_os = "windows")]
+    pub legacy_network_ids: std::collections::HashMap<String, String>,
     pub gpus: Vec<Device<Gpu>>,
 }
 
@@ -60,7 +62,6 @@ pub struct Gpu {
     pub estimated: bool,
 }
 
-#[cfg(target_os = "linux")]
 fn percent(part: f64, whole: f64) -> Option<f64> {
     (whole > 0.0).then(|| (part / whole * 100.0).clamp(0.0, 100.0))
 }

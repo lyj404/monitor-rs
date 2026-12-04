@@ -182,6 +182,10 @@ impl App for Monitor {
 impl Monitor {
     fn render_settings(&mut self, ui: &mut Ui<'_>) {
         let mut draft = self.settings.clone();
+        #[cfg(target_os = "windows")]
+        {
+            draft.hidden_networks = self.settings.resolved_hidden_networks(&self.snapshot);
+        }
         settings_view::show(
             ui,
             &mut self.page,

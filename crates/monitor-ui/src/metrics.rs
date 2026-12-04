@@ -96,12 +96,16 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
         }
     }
     if settings.network {
+        #[cfg(target_os = "windows")]
+        let hidden_networks = &settings.resolved_hidden_networks(snapshot);
+        #[cfg(target_os = "linux")]
+        let hidden_networks = &settings.hidden_networks;
         add_devices(
             &mut groups,
             Kind::Network,
             "网卡",
             &snapshot.networks,
-            &settings.hidden_networks,
+            hidden_networks,
             |network| {
                 vec![
                     Metric::text("↓ 下载", speed(network.download_bytes_per_second)),

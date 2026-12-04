@@ -1,9 +1,12 @@
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use cpui::Ui;
-use monitor_collect::{PawnIoStatus, pawnio_status, system_powershell};
+use monitor_collect::{PawnIoStatus, pawnio_status};
 
 const SETUP_SCRIPT: &str = include_str!("pawnio_install.ps1");
 
@@ -128,7 +131,7 @@ fn install() -> InstallResult {
         return InstallResult::AlreadyInstalled;
     }
     let status = (|| {
-        let powershell = system_powershell().ok()?;
+        let powershell = system_powershell()?;
         let directory = tempfile::tempdir().ok()?;
         Command::new(powershell)
             .args(["-NoProfile", "-NonInteractive", "-Command", SETUP_SCRIPT])
@@ -139,6 +142,23 @@ fn install() -> InstallResult {
             .code()
     })();
     InstallResult::from_exit_code(status)
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetSystemDirectoryW(buffer: *mut u16, capacity: u32) -> u32;
+}
+
+fn system_powershell() -> Option<PathBuf> {
+    let mut buffer = [0u16; 260];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    Some(
+        PathBuf::from(OsString::from_wide(&buffer[..length]))
+            .join(r"WindowsPowerShell\v1.0\powershell.exe"),
+    )
 }
 
 #[cfg(test)]
