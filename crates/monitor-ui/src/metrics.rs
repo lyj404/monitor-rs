@@ -23,6 +23,7 @@ pub struct Metric {
     pub label: &'static str,
     pub value: String,
     pub fraction: Option<f32>,
+    pub is_rate: bool,
 }
 
 impl Metric {
@@ -31,6 +32,14 @@ impl Metric {
             label,
             value: value.into(),
             fraction: None,
+            is_rate: false,
+        }
+    }
+
+    fn rate(label: &'static str, bytes_per_second: Option<f64>) -> Self {
+        Self {
+            is_rate: true,
+            ..Self::text(label, speed(bytes_per_second))
         }
     }
 
@@ -40,6 +49,7 @@ impl Metric {
             label,
             value: with_unit(value, "%"),
             fraction: value.map(|value| (value / 100.0).clamp(0.0, 1.0) as f32),
+            is_rate: false,
         }
     }
 }
@@ -69,10 +79,10 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
                 rows.push(Metric::percent("I/O 忙碌率", disk.busy_percent));
             }
             if settings.disk_read {
-                rows.push(Metric::text("读取", speed(disk.read_bytes_per_second)));
+                rows.push(Metric::rate("读取", disk.read_bytes_per_second));
             }
             if settings.disk_write {
-                rows.push(Metric::text("写入", speed(disk.write_bytes_per_second)));
+                rows.push(Metric::rate("写入", disk.write_bytes_per_second));
             }
             rows
         };
@@ -108,8 +118,8 @@ pub fn groups(snapshot: &Snapshot, settings: &Settings) -> Vec<Group> {
             hidden_networks,
             |network| {
                 vec![
-                    Metric::text("↓ 下载", speed(network.download_bytes_per_second)),
-                    Metric::text("↑ 上传", speed(network.upload_bytes_per_second)),
+                    Metric::rate("↓ 下载", network.download_bytes_per_second),
+                    Metric::rate("↑ 上传", network.upload_bytes_per_second),
                 ]
             },
         );

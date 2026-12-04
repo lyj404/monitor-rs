@@ -151,7 +151,14 @@ fn grid_height(groups: &[Group], columns: usize) -> usize {
 fn row_height(groups: &[Group]) -> usize {
     112 + groups
         .iter()
-        .map(|group| group.rows.len().saturating_sub(1) * 19)
+        .map(|group| {
+            group
+                .rows
+                .iter()
+                .skip(1)
+                .map(|metric| if metric.is_rate { 24 } else { 19 })
+                .sum::<usize>()
+        })
         .max()
         .unwrap_or(0)
 }
@@ -272,66 +279,86 @@ impl View {
                         .font_semibold()
                         .text_color(text);
                 });
-                let Some((primary, secondary)) = group.rows.split_first() else {
-                    return;
-                };
-                ui.text(primary.label).text_size(11).text_color(muted);
-                if let Some((value, unit)) = primary.value.rsplit_once(' ') {
+                let mut metrics = group.rows.iter().peekable();
+                if let Some(primary) = metrics.next_if(|metric| !metric.is_rate) {
+                    ui.text(primary.label).text_size(11).text_color(muted);
+                    if let Some((value, unit)) = primary.value.rsplit_once(' ') {
+                        ui.row()
+                            .style(Style::row().w_fill().gap(5).items_baseline())
+                            .children(|ui| {
+                                ui.text(value)
+                                    .text_size(30)
+                                    .font(FontKind::Mono)
+                                    .font_semibold()
+                                    .text_color(text)
+                                    .truncate();
+                                ui.text(unit)
+                                    .text_size(11)
+                                    .font(FontKind::Mono)
+                                    .text_color(muted);
+                            });
+                    } else {
+                        ui.text(&primary.value)
+                            .text_size(18)
+                            .font_semibold()
+                            .text_color(muted)
+                            .truncate();
+                    }
+                    if let Some(fraction) = primary.fraction {
+                        ui.column().h(3).children(|_| {});
+                        ui.column()
+                            .style(
+                                Style::column()
+                                    .w_fill()
+                                    .h(4)
+                                    .rounded(2)
+                                    .bg(Color::hex(0x495468).alpha(self.content)),
+                            )
+                            .children(|ui| {
+                                if fraction > 0.0 {
+                                    ui.column()
+                                        .style(
+                                            Style::default()
+                                                .w((width - 22.0).max(0.0) * fraction)
+                                                .h(4)
+                                                .rounded(2)
+                                                .bg(color),
+                                        )
+                                        .children(|_| {});
+                                }
+                            });
+                    }
+                }
+                for metric in metrics {
                     ui.row()
                         .style(Style::row().w_fill().gap(5).items_baseline())
                         .children(|ui| {
-                            ui.text(value)
-                                .text_size(30)
-                                .font(FontKind::Mono)
-                                .font_semibold()
-                                .text_color(text)
-                                .truncate();
-                            ui.text(unit)
-                                .text_size(11)
-                                .font(FontKind::Mono)
-                                .text_color(muted);
-                        });
-                } else {
-                    ui.text(&primary.value)
-                        .text_size(18)
-                        .font_semibold()
-                        .text_color(muted)
-                        .truncate();
-                }
-                if let Some(fraction) = primary.fraction {
-                    ui.column().h(3).children(|_| {});
-                    ui.column()
-                        .style(
-                            Style::column()
-                                .w_fill()
-                                .h(4)
-                                .rounded(2)
-                                .bg(Color::hex(0x495468).alpha(self.content)),
-                        )
-                        .children(|ui| {
-                            if fraction > 0.0 {
-                                ui.column()
-                                    .style(
-                                        Style::default()
-                                            .w((width - 22.0).max(0.0) * fraction)
-                                            .h(4)
-                                            .rounded(2)
-                                            .bg(color),
-                                    )
-                                    .children(|_| {});
+                            ui.text(metric.label).text_size(11).text_color(muted);
+                            ui.spacer();
+                            if metric.is_rate {
+                                let (value, unit) =
+                                    metric.value.rsplit_once(' ').unwrap_or((&metric.value, ""));
+                                ui.text(value)
+                                    .text_size(16)
+                                    .font(FontKind::Mono)
+                                    .font_semibold()
+                                    .text_color(text)
+                                    .truncate();
+                                if !unit.is_empty() {
+                                    ui.text(unit)
+                                        .w(34)
+                                        .text_size(11)
+                                        .font(FontKind::Mono)
+                                        .text_color(muted);
+                                }
+                            } else {
+                                ui.text(&metric.value)
+                                    .text_size(11)
+                                    .font(FontKind::Mono)
+                                    .text_color(text)
+                                    .truncate();
                             }
                         });
-                }
-                for metric in secondary {
-                    ui.row().w_fill().gap(8).children(|ui| {
-                        ui.text(metric.label).text_size(11).text_color(muted);
-                        ui.spacer();
-                        ui.text(&metric.value)
-                            .text_size(11)
-                            .font(FontKind::Mono)
-                            .text_color(text)
-                            .truncate();
-                    });
                 }
             });
     }
@@ -342,6 +369,65 @@ mod tests {
     use super::*;
     use monitor_collect::Snapshot;
     use monitor_ui::metrics;
+
+    #[test]
+    fn paired_rates_render_at_the_same_size() {
+        let snapshot = Snapshot {
+            disks: vec![monitor_collect::Device {
+                id: "disk".into(),
+                label: "0".into(),
+                metrics: monitor_collect::Disk {
+                    read_bytes_per_second: Some(128.0),
+                    write_bytes_per_second: Some(128.0),
+                    ..Default::default()
+                },
+            }],
+            networks: vec![monitor_collect::Device {
+                id: "net".into(),
+                label: "0".into(),
+                metrics: monitor_collect::Network {
+                    download_bytes_per_second: Some(128.0),
+                    upload_bytes_per_second: Some(128.0),
+                },
+            }],
+            ..Snapshot::default()
+        };
+        let settings = Settings {
+            cpu: false,
+            memory: false,
+            disk_busy: false,
+            disk_read: true,
+            disk_write: true,
+            background_opacity: 0,
+            ..Settings::default()
+        };
+        let mut renderer = Renderer::new();
+        let frame = renderer
+            .frame(metrics::groups(&snapshot, &settings), (420, 300), &settings)
+            .unwrap();
+        let width = usize::from(frame.width);
+        let card_width = (width - 2 * PADDING - GAP) / 2;
+        for right in [PADDING + card_width, width - PADDING] {
+            // Inspect the number column, past the labels and before the unit column.
+            let ink: Vec<_> = frame
+                .pixels
+                .chunks_exact(width)
+                .skip(PADDING + HEADER)
+                .map(|row| {
+                    row[right - 100..right - 47]
+                        .iter()
+                        .filter(|pixel| **pixel >> 24 != 0)
+                        .count()
+                })
+                .collect();
+            let rates: Vec<_> = ink
+                .split(|&count| count == 0)
+                .filter(|row| !row.is_empty())
+                .collect();
+            assert_eq!(rates.len(), 2);
+            assert_eq!(rates[0], rates[1]);
+        }
+    }
 
     #[test]
     fn card_background_and_readout_opacity_are_independent() {

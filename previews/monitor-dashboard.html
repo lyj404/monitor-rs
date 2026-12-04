@@ -77,6 +77,9 @@
   .meter i { display: block; height: 100%; border-radius: inherit; background: var(--metric-color); }
   .metric-row { color: #bdc8d9; display: flex; gap: 4px 7px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; font-size: 11px; margin-top: 7px; }
   .metric-row b { color: #eaf0f9; font: 550 11px var(--mono); overflow-wrap: anywhere; }
+  .rate-row .rate-value { display: flex; align-items: baseline; gap: 5px; }
+  .rate-row b { font-size: 16px; font-weight: 650; }
+  .rate-row .rate-unit { width: 34px; font: 11px var(--mono); }
   .empty { grid-column: 1 / -1; color: #bdc8d9; padding: 19px; text-align: center; }
   .hint { min-height: 44px; padding: 12px 17px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
   .desktop-button { position: absolute; z-index: -1; border: 1px solid #8797ae; border-radius: 7px; background: #25354a; padding: 5px 8px; font-size: 12px; }
@@ -173,8 +176,8 @@
   const disks = [{ id: 'disk0', name: 'NVMe 0', busy: 8.4, read: '16.8 MiB/s', write: '1.2 MiB/s' },
     { id: 'disk1', name: 'SSD 1', busy: 2.1, read: '680.0 KiB/s', write: '82.0 KiB/s' }];
   const volumes = [{ id: 'volume0', name: '系统卷', usage: 74.0 }, { id: 'volume1', name: '数据卷', usage: 41.5 }];
-  const networks = [{ id: 'network0', name: '以太网', down: '12.4', downUnit: 'MiB/s', up: '832.0 KiB/s' },
-    { id: 'network1', name: 'Wi-Fi', down: '24.0', downUnit: 'KiB/s', up: '8.0 KiB/s' }];
+  const networks = [{ id: 'network0', name: '以太网', down: '12.4 MiB/s', up: '832.0 KiB/s' },
+    { id: 'network1', name: 'Wi-Fi', down: '24.0 KiB/s', up: '8.0 KiB/s' }];
   const gpus = [{ id: 'gpu0', name: '独立显卡', usage: 36.5 }, { id: 'gpu1', name: '集成显卡', usage: null }];
   const defaults = Object.freeze({
     cpu: true, memory: true, disk: true, network: true, gpu: false,
@@ -251,9 +254,15 @@
       ? '<div class="readout"><strong class="unavailable">不可用</strong></div>'
       : `<div class="readout"><strong>${value}</strong>${unit ? `<span>${unit}</span>` : ''}</div>`;
     const meter = percentage && value != null ? `<div class="meter" aria-hidden="true"><i style="width:${value}%"></i></div>` : '';
+    const rateRows = category === 'disk' || category === 'network';
     return `<article class="tile" style="--metric-color:${categories[category].color}"><h3>${label}</h3>
       ${caption ? `<div class="primary-label">${caption}</div>${reading}${meter}` : ''}
-      ${rows.map(([name, text]) => `<div class="metric-row"><span>${name}</span><b>${text}</b></div>`).join('')}</article>`;
+      ${rows.map(([name, text]) => rateRows ? rateRow(name, text) : `<div class="metric-row"><span>${name}</span><b>${text}</b></div>`).join('')}</article>`;
+  }
+
+  function rateRow(name, text) {
+    const [value, unit] = text.split(' ');
+    return `<div class="metric-row rate-row"><span>${name}</span><span class="rate-value"><b>${value}</b>${unit ? `<span class="rate-unit">${unit}</span>` : ''}</span></div>`;
   }
 
   function percentageTile(category, label, caption, value, rows = []) {
@@ -289,7 +298,7 @@
     if (state.network) {
       for (const network of networks.filter(({ id }) => state[id])) {
         cards.push(tile('network', network.name, {
-          caption: '↓ 下载', value: network.down, unit: network.downUnit, rows: [['↑ 上传', network.up]],
+          rows: [['↓ 下载', network.down], ['↑ 上传', network.up]],
         }));
       }
     }
