@@ -12,10 +12,11 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-use super::{Frame, NativeError, Overlay};
+use super::{DEFAULT_POSITION, Frame, NativeError, Overlay};
 
 pub struct X11Overlay {
     connection: RustConnection,
+    root: Window,
     window: Window,
     colormap: u32,
     gc: u32,
@@ -64,7 +65,7 @@ impl X11Overlay {
             .create_colormap(ColormapAlloc::NONE, colormap, root, visual)?
             .check()?;
         let window = connection.generate_id()?;
-        let (x, y) = position.unwrap_or((32, 64));
+        let (x, y) = position.unwrap_or(DEFAULT_POSITION);
         let (x, y) = constrain((x, y), bounds, (1, 1));
         connection
             .create_window(
@@ -97,6 +98,7 @@ impl X11Overlay {
         connection.shape_query_version()?.reply()?;
         Ok(Self {
             connection,
+            root,
             window,
             colormap,
             gc,
@@ -263,6 +265,15 @@ impl Overlay for X11Overlay {
             (self.drag.is_none() && std::mem::take(&mut self.position_changed))
                 .then_some(self.position),
         )
+    }
+
+    fn reset_position(&mut self) -> Result<(i32, i32), NativeError> {
+        self.drag = None;
+        let geometry = self.connection.get_geometry(self.root)?.reply()?;
+        self.screen = (geometry.width, geometry.height);
+        self.move_window(DEFAULT_POSITION)?;
+        self.position_changed = false;
+        Ok(self.position)
     }
 }
 

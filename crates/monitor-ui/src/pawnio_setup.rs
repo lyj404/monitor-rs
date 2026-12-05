@@ -65,7 +65,7 @@ impl Setup {
                 }
             }
             PawnIoStatus::AccessDenied => {
-                ui.text("PawnIO 已安装，请以管理员身份重新运行资源监控。")
+                ui.text("当前账户无权读取 PawnIO。程序会尝试读取 ACPI CPU 温度。如需 PawnIO 读数，可手动以管理员身份启动程序。")
                     .text_sm()
                     .muted();
             }

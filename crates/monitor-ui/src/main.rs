@@ -13,8 +13,6 @@ use monitor_ui::{
     settings::Settings,
 };
 
-#[cfg(target_os = "windows")]
-mod elevation;
 mod overlay_view;
 #[cfg(target_os = "windows")]
 mod pawnio_setup;
@@ -23,15 +21,6 @@ mod settings_view;
 fn main() -> Result<(), NativeError> {
     let settings_only =
         std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--settings"));
-    #[cfg(target_os = "windows")]
-    match elevation::continue_running(settings_only) {
-        Ok(true) => {}
-        Ok(false) => return Ok(()),
-        Err(error) => {
-            elevation::show_error(&error);
-            return Err(error.into());
-        }
-    }
     let path = Settings::path()?;
     let settings = Settings::load(&path)?;
     if settings_only {
@@ -114,6 +103,12 @@ fn main() -> Result<(), NativeError> {
                                 .spawn()?,
                         );
                     }
+                }
+                TrayAction::ResetPosition => {
+                    let position = overlay.reset_position()?;
+                    monitor_ui::settings::save_position(&position_path, position)?;
+                    visible = true;
+                    redraw = true;
                 }
                 TrayAction::Quit => {
                     if let Some(mut child) = settings_window {

@@ -99,6 +99,10 @@ pub fn show(
         ui.row().w_fill().h(51).px(16).gap(10).children(|ui| {
             ui.image(crate::app_logo()).size(24, 24);
             ui.text("监控设置").font_semibold();
+            ui.spacer();
+            ui.text(concat!("版本 ", env!("CARGO_PKG_VERSION")))
+                .text_sm()
+                .muted();
         });
         divider(ui);
         ui.row().fill().children(|ui| {

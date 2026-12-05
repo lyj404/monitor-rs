@@ -4,7 +4,7 @@ use std::sync::mpsc::Sender;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedValue, Str, Value};
 
-use super::{NativeError, TrayAction};
+use super::{MENU_ITEMS, NativeError, TrayAction};
 
 pub struct Tray {
     _connection: Connection,
@@ -88,12 +88,6 @@ impl StatusItem {
         ObjectPath::from_static_str_unchecked("/MenuBar")
     }
 }
-
-const MENU_ITEMS: [(&str, TrayAction); 3] = [
-    ("显示／隐藏悬浮窗", TrayAction::ToggleOverlay),
-    ("打开设置", TrayAction::OpenSettings),
-    ("退出", TrayAction::Quit),
-];
 
 type Properties = HashMap<String, OwnedValue>;
 type Layout = (i32, Properties, Vec<OwnedValue>);

@@ -9,7 +9,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 
-use super::{Frame, NativeError, Overlay};
+use super::{DEFAULT_POSITION, Frame, NativeError, Overlay};
 
 mod layer_shell {
     use wayland_client;
@@ -52,7 +52,7 @@ struct State {
     committed_position: (i32, i32),
     dragging: bool,
     position_changed: bool,
-    completed_drag: bool,
+    position_needs_save: bool,
     output_pixels: (i32, i32),
     output_scale: i32,
     overlay_size: (u16, u16),
@@ -106,7 +106,7 @@ impl WaylandOverlay {
                 })
         });
         let shm = globals.bind(&handle, 1..=1, ())?;
-        let position = position.unwrap_or((32, 64));
+        let position = position.unwrap_or(DEFAULT_POSITION);
         let position = (position.0.max(0), position.1.max(0));
         let mut state = State {
             pointer: None,
@@ -117,7 +117,7 @@ impl WaylandOverlay {
             pointer_position: (0.0, 0.0),
             dragging: false,
             position_changed: false,
-            completed_drag: false,
+            position_needs_save: false,
             output_pixels: (1920, 1080),
             output_scale: 1,
             overlay_size: (1, 1),
@@ -192,7 +192,9 @@ impl Overlay for WaylandOverlay {
     fn present(&mut self, frame: Frame<'_>, click_through: bool) -> Result<(), NativeError> {
         self.size = (frame.width, frame.height);
         self.state.overlay_size = self.size;
+        let previous_position = self.state.position;
         self.state.constrain();
+        self.state.position_needs_save |= self.state.position != previous_position;
         if !self.visible {
             return Ok(());
         }
@@ -267,7 +269,16 @@ impl Overlay for WaylandOverlay {
             self.state.committed_position = self.state.position;
         }
         self.connection.flush()?;
-        Ok(std::mem::take(&mut self.state.completed_drag).then_some(self.state.position))
+        Ok(std::mem::take(&mut self.state.position_needs_save).then_some(self.state.position))
+    }
+
+    fn reset_position(&mut self) -> Result<(i32, i32), NativeError> {
+        self.state.dragging = false;
+        self.state.position_changed = false;
+        self.state.position_needs_save = false;
+        self.state.position = DEFAULT_POSITION;
+        self.state.constrain();
+        Ok(self.state.position)
     }
 }
 
@@ -353,7 +364,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 ..
             } => {
                 let pressed = button == wl_pointer::ButtonState::Pressed;
-                state.completed_drag |= state.dragging && !pressed;
+                state.position_needs_save |= state.dragging && !pressed;
                 state.dragging = pressed;
             }
             wl_pointer::Event::Motion {

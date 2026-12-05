@@ -9,9 +9,9 @@ cargo build --release --workspace
 cargo run --release --bin monitor-rs
 ```
 
-在系统托盘菜单中显示或隐藏悬浮窗、打开设置或退出程序。关闭鼠标穿透后，可用鼠标左键拖动悬浮窗。设置与位置分别保存在用户配置目录的 `monitor-rs/settings.json` 和 `monitor-rs/position.json` 中。
+在系统托盘菜单中显示或隐藏悬浮窗、打开设置或退出程序。选择「重置悬浮窗位置」可将悬浮窗移回默认位置并显示。关闭鼠标穿透后，可用鼠标左键拖动悬浮窗。设置与位置分别保存在用户配置目录的 `monitor-rs/settings.json` 和 `monitor-rs/position.json` 中。
 
-- Windows 10 和 Windows 11 通过 Rust 直接调用 Windows 性能计数器和 Win32 API 采集资源。速率类指标需要两次采样才会显示。启动时确认 Windows 的管理员权限提示，取消即退出。在支持 Intel 封装温度传感器的机器上，在 CPU 设置中开启温度并使用整机视图。如果缺少 [PawnIO 驱动](https://pawnio.eu/)，点击「安装 PawnIO」。安装完成后程序会重新检测驱动。驱动或读数不可用时，尝试读取固件明确标为 CPU 的 ACPI 热区。没有可用读数时显示「不可用」。
+- Windows 10 和 Windows 11 可以用普通权限启动悬浮窗和设置。程序通过 Windows 性能计数器和 Win32 API 采集当前账户可读取的指标，速率类指标需要两次采样才会显示。在支持 Intel 封装温度传感器的机器上，在 CPU 设置中开启温度并使用整机视图。如果缺少 [PawnIO 驱动](https://pawnio.eu/)，点击「安装 PawnIO」，启动安装器时 Windows 会请求管理员权限，取消后可继续使用程序。安装完成后程序会重新检测驱动。驱动或读数不可用时，尝试读取固件明确标为 CPU 的 ACPI 热区。没有可用读数时显示「不可用」。如果当前账户无权读取 PawnIO 且需要其读数，可以手动以管理员身份启动程序。
 - KDE Plasma X11 需要启用桌面合成以显示背景透明效果。KDE Plasma Wayland 使用 KWin 提供的 `zwlr_layer_shell_v1` 协议。两个会话均使用 KDE 的 StatusNotifierItem 托盘。原生 Wayland 悬浮窗使用首个枚举到的输出。
 - Linux 使用内核提供的 GPU 忙碌率。Intel i915 优先读取受系统 perf 权限控制的设备级引擎计数器。设备级计数器不可用时，尝试根据当前用户可读取的 DRM 客户端估算最忙引擎类别的使用率，界面标为「估算」。NVIDIA 通过 `nvidia-smi` 读取。采集失败时悬浮窗显示原因。
 

@@ -4,7 +4,13 @@ use std::io;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::Sender;
 
-use super::{Frame, NativeError, Overlay, TrayAction};
+use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+    SystemParametersInfoW, WM_CANCELMODE,
+};
+
+use super::{DEFAULT_POSITION, Frame, MENU_ITEMS, NativeError, Overlay, TrayAction};
 
 type Handle = *mut c_void;
 const TRAY_MESSAGE: u32 = 0x8001;
@@ -53,7 +59,7 @@ impl WindowsOverlay {
             if RegisterClassW(&descriptor) == 0 {
                 return Err(io::Error::last_os_error().into());
             }
-            let (x, y) = position.unwrap_or((32, 64));
+            let (x, y) = position.unwrap_or(DEFAULT_POSITION);
             let window = CreateWindowExW(
                 BASE_STYLE,
                 class.as_ptr(),
@@ -89,7 +95,7 @@ impl WindowsOverlay {
                     DestroyIcon(tray.icon);
                 }
                 DestroyWindow(window);
-                return Err(error.into());
+                return Err(io::Error::other(format!("无法注册 Windows 托盘图标：{error}")).into());
             }
             ACTIONS.with(|slot| slot.replace(Some(actions)));
             Ok(Self {
@@ -195,6 +201,39 @@ impl Overlay for WindowsOverlay {
             Ok((self.position.replace(position) != Some(position)).then_some(position))
         }
     }
+
+    fn reset_position(&mut self) -> Result<(i32, i32), NativeError> {
+        let mut area = RECT::default();
+        let mut rect = [0; 4];
+        unsafe {
+            SendMessageW(self.window, WM_CANCELMODE, 0, 0);
+            if SystemParametersInfoW(SPI_GETWORKAREA, 0, std::ptr::from_mut(&mut area).cast(), 0)
+                == 0
+                || GetWindowRect(self.window, &mut rect) == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+
+            let width = rect[2] - rect[0];
+            let height = rect[3] - rect[1];
+            let x = (area.left + DEFAULT_POSITION.0).min((area.right - width).max(area.left));
+            let y = (area.top + DEFAULT_POSITION.1).min((area.bottom - height).max(area.top));
+            if SetWindowPos(
+                self.window,
+                null_mut(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            self.position = Some((x, y));
+            Ok((x, y))
+        }
+    }
 }
 
 impl Drop for WindowsOverlay {
@@ -267,8 +306,8 @@ unsafe fn show_tray_menu(window: Handle) {
         if menu.is_null() {
             return;
         }
-        for (id, label) in [(1, "显示／隐藏悬浮窗"), (2, "打开设置"), (3, "退出")] {
-            AppendMenuW(menu, 0, id, wide(label).as_ptr());
+        for (index, (label, _)) in MENU_ITEMS.iter().enumerate() {
+            AppendMenuW(menu, 0, index + 1, wide(label).as_ptr());
         }
         let mut cursor = Point { x: 0, y: 0 };
         GetCursorPos(&mut cursor);
@@ -276,11 +315,10 @@ unsafe fn show_tray_menu(window: Handle) {
         let command = TrackPopupMenu(menu, 0x102, cursor.x, cursor.y, 0, window, null());
         PostMessageW(window, 0, 0, 0);
         DestroyMenu(menu);
-        match command {
-            1 => send(TrayAction::ToggleOverlay),
-            2 => send(TrayAction::OpenSettings),
-            3 => send(TrayAction::Quit),
-            _ => {}
+        if let Some(index) = (command as usize).checked_sub(1)
+            && let Some((_, action)) = MENU_ITEMS.get(index)
+        {
+            send(*action);
         }
     }
 }
